@@ -1,0 +1,15 @@
+[
+    "CreditScore",
+    "Geography",
+    "Gender",
+    "Age",
+    "Tenure",
+    "Balance",
+    "NumOfProducts",
+    "HasCrCard",
+    "IsActiveMember",
+    "EstimatedSalary",
+    "Balance_Salary_Ratio",
+    "Tenure_Age_Ratio",
+    "Product_Wealth_Score"
+]
