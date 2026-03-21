@@ -4,6 +4,7 @@ import joblib
 import os
 import matplotlib.pyplot as plt 
 import seaborn as sns
+import re
 
 # =========================================
 # 1. การตั้งค่าหน้าจอและโหลดโมเดล
@@ -43,7 +44,10 @@ def plot_feature_importance(model, feature_names):
         # ตรวจสอบความยาวให้เท่ากัน
         if len(importances) != len(feature_names_transformed):
             feature_names_transformed = [f"Feature_{i}" for i in range(len(importances))]
-
+        # ลบ prefix และเปลี่ยน _ เป็นช่องว่าง
+        feature_names_transformed = [name.split('__')[-1].replace('_', ' ') for name in feature_names_transformed]
+        # เติมช่องว่างหน้าตัวพิมพ์ใหญ่ (เช่น NumOfProducts -> Num Of Products)
+        feature_names_transformed = [re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', name) for name in feature_names_transformed]
         # 3. สร้าง DataFrame และเรียงลำดับ
         feat_imp_df = pd.DataFrame({
             'Feature': feature_names_transformed,
@@ -52,10 +56,11 @@ def plot_feature_importance(model, feature_names):
 
         # 4. พลอตกราฟ (Top 10)
         fig, ax = plt.subplots(figsize=(10, 6))
-        sns.barplot(x='Importance', y='Feature', data=feat_imp_df.head(10), ax=ax, palette='viridis')
+        sns.barplot(x='Importance', y='Feature', data=feat_imp_df.head(10), ax=ax, palette='viridis', hue='Feature', legend=False)
         
         # ลบคำนำหน้า prefix ออกให้อ่านง่ายขึ้น (เช่น remainder__Age -> Age)
         clean_labels = [label.split('__')[-1] for label in feat_imp_df.head(10)['Feature']]
+        ax.set_yticks(range(len(clean_labels)))
         ax.set_yticklabels(clean_labels)
 
         # ตั้งค่าภาษาอังกฤษตามที่ต้องการ
