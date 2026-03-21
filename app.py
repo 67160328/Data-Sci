@@ -2,6 +2,8 @@ import streamlit as st
 import pandas as pd
 import joblib
 import os
+import matplotlib.pyplot as plt 
+import seaborn as sns
 
 # =========================================
 # 1. การตั้งค่าหน้าจอและโหลดโมเดล
@@ -16,8 +18,60 @@ def load_model():
 
 pipeline = load_model()
 
+# --- ฟังก์ชันสำหรับแสดง Feature Importance (โบนัส 2 คะแนน) ---
+def plot_feature_importance(model, feature_names):
+    """
+    ดึงค่า Feature Importance และชื่อฟีเจอร์จริงมาพลอตกราฟเป็นภาษาอังกฤษ
+    """
+    try:
+        # 1. ดึงชื่อฟีเจอร์จาก Pipeline (ไม่รวมขั้นตอน Classifier สุดท้าย)
+        try:
+            # พยายามดึงชื่ออัตโนมัติจาก Preprocessor
+            feature_names_transformed = model[:-1].get_feature_names_out()
+        except:
+            # ถ้าดึงไม่ได้ ให้ใช้ชื่อที่เราส่งมา (features_transformed)
+            feature_names_transformed = feature_names
+
+        # 2. ดึงตัว Model (XGBoost) ออกมาเพื่อเอาค่า Importance
+        if hasattr(model, 'steps'):
+            final_model = model.steps[-1][1]
+        else:
+            final_model = model
+
+        importances = final_model.feature_importances_
+        
+        # ตรวจสอบความยาวให้เท่ากัน
+        if len(importances) != len(feature_names_transformed):
+            feature_names_transformed = [f"Feature_{i}" for i in range(len(importances))]
+
+        # 3. สร้าง DataFrame และเรียงลำดับ
+        feat_imp_df = pd.DataFrame({
+            'Feature': feature_names_transformed,
+            'Importance': importances
+        }).sort_values(by='Importance', ascending=False)
+
+        # 4. พลอตกราฟ (Top 10)
+        fig, ax = plt.subplots(figsize=(10, 6))
+        sns.barplot(x='Importance', y='Feature', data=feat_imp_df.head(10), ax=ax, palette='viridis')
+        
+        # ลบคำนำหน้า prefix ออกให้อ่านง่ายขึ้น (เช่น remainder__Age -> Age)
+        clean_labels = [label.split('__')[-1] for label in feat_imp_df.head(10)['Feature']]
+        ax.set_yticklabels(clean_labels)
+
+        # ตั้งค่าภาษาอังกฤษตามที่ต้องการ
+        ax.set_title('Top 10 Key Factors Affecting Model Decision', fontsize=16)
+        ax.set_xlabel('Importance Score', fontsize=12)
+        ax.set_ylabel('Key Features', fontsize=12)
+        plt.tight_layout()
+        
+        return fig
+        
+    except Exception as e:
+        st.error(f"Error drawing graph: {e}")
+        return None
+
 # =========================================
-# 2. ส่วนหัวของแอป (Header & Business Context)
+# 2. ส่วนหัวของแอป
 # =========================================
 st.title("🏦 ระบบวิเคราะห์ความเสี่ยงการรักษาฐานลูกค้า")
 st.markdown("""
@@ -33,26 +87,44 @@ with st.form("customer_analysis_form"):
     col1, col2 = st.columns(2)
     
     with col1:
-        age = st.number_input("อายุ (Age)", min_value=18, max_value=100, value=35, help="ระบุอายุของลูกค้า (18-100 ปี)")
+        age = st.number_input("อายุ (Age)", min_value=18, max_value=100, value=35)
         balance = st.number_input("ยอดเงินฝาก (Balance - USD)", min_value=0.0, step=500.0, value=10000.0)
         salary = st.number_input("รายได้โดยประมาณ (Estimated Salary - USD)", min_value=0.0, step=500.0, value=50000.0)
         tenure = st.slider("ระยะเวลาที่เป็นลูกค้า (Tenure - Years)", 0, 10, 5)
         
     with col2:
         credit_score = st.number_input("คะแนนเครดิต (Credit Score)", min_value=300, max_value=850, value=650)
-        num_products = st.selectbox("จำนวนผลิตภัณฑ์ที่ใช้ (Num of Products)", [1, 2, 3, 4], help="ลูกค้าต้องมีอย่างน้อย 1 ผลิตภัณฑ์")
+        num_products = st.selectbox("จำนวนผลิตภัณฑ์ที่ใช้", [1, 2, 3, 4])
         has_crcard = st.radio("มีบัตรเครดิตหรือไม่?", [1, 0], format_func=lambda x: "มี" if x==1 else "ไม่มี", horizontal=True)
-        is_active = st.radio("สถานะสมาชิกที่มีความเคลื่อนไหว (Active Member)?", [1, 0], format_func=lambda x: "Active" if x==1 else "Inactive", horizontal=True)
-        geography = st.selectbox("ประเทศที่อาศัย (Geography)", ['France', 'Germany', 'Spain'])
-        gender = st.selectbox("เพศ (Gender)", ['Female', 'Male'])
+        is_active = st.radio("สถานะสมาชิก (Active Member)?", [1, 0], format_func=lambda x: "Active" if x==1 else "Inactive", horizontal=True)
+        geography = st.selectbox("ประเทศที่อาศัย", ['France', 'Germany', 'Spain'])
+        gender = st.selectbox("เพศ", ['Female', 'Male'])
         
     submitted = st.form_submit_button("🔍 เริ่มการวิเคราะห์ความเสี่ยง")
 
 # =========================================
 # 4. ส่วนการประมวลผลและการแสดงผล (Output Section)
 # =========================================
+
+# ลำดับคอลัมน์ดั้งเดิมสำหรับ Input
+features_order = [
+    'CreditScore', 'Geography', 'Gender', 'Age', 'Tenure', 'Balance', 
+    'NumOfProducts', 'HasCrCard', 'IsActiveMember', 'EstimatedSalary', 
+    'Balance_Salary_Ratio', 'Tenure_Age_Ratio', 'Product_Wealth_Score'
+]
+
+# ลำดับคอลัมน์ที่ถูกแปลงแล้วสำหรับทำ Feature Importance
+features_transformed = [
+    'remainder__CreditScore', 'onehot__Geography_France', 'onehot__Geography_Germany', 
+    'onehot__Geography_Spain', 'onehot__Gender_Female', 'onehot__Gender_Male', 
+    'remainder__Age', 'remainder__Tenure', 'remainder__Balance', 
+    'remainder__NumOfProducts', 'remainder__HasCrCard', 'remainder__IsActiveMember', 
+    'remainder__EstimatedSalary', 'remainder__Balance_Salary_Ratio', 
+    'remainder__Tenure_Age_Ratio', 'remainder__Product_Wealth_Score'
+]
+
 if submitted:
-    # ⚠️ Feature Engineering: ต้องคำนวณตามสูตรเดียวกับใน Notebook เป๊ะๆ
+    # เตรียมข้อมูล (ต้องใช้ชื่อคอลัมน์ดั้งเดิม)
     input_data = pd.DataFrame([{
         'CreditScore': credit_score,
         'Geography': geography,
@@ -68,17 +140,8 @@ if submitted:
         'Tenure_Age_Ratio': tenure / (age + 1),
         'Product_Wealth_Score': num_products * (balance + 1)
     }])
-
-    # 📏 Feature Alignment: ลำดับคอลัมน์สำคัญมากสำหรับโมเดลบางประเภท
-    # (เรียงลำดับตาม X_train.columns ใน Notebook ของคุณ)
-    features_order = [
-        'CreditScore', 'Geography', 'Gender', 'Age', 'Tenure', 'Balance', 
-        'NumOfProducts', 'HasCrCard', 'IsActiveMember', 'EstimatedSalary', 
-        'Balance_Salary_Ratio', 'Tenure_Age_Ratio', 'Product_Wealth_Score'
-    ]
     input_data = input_data[features_order]
 
-    # พยากรณ์ผล
     with st.spinner('กำลังวิเคราะห์ข้อมูล...'):
         prob = pipeline.predict_proba(input_data)[0][1]
     
@@ -86,25 +149,23 @@ if submitted:
     st.subheader("📊 ผลการวิเคราะห์เชิงลึก")
     
     res_col1, res_col2 = st.columns([1, 2])
-    
     with res_col1:
         st.metric(label="โอกาสการลาออก (Churn Probability)", value=f"{prob:.2%}")
         
     with res_col2:
         if prob > 0.5:
             st.error("🚨 ระดับความเสี่ยง: สูง (High Risk)")
-            st.write("**คำแนะนำเชิงกลยุทธ์:**")
-            st.write("- ฝ่าย CRM ควรติดต่อภายใน 24 ชม.")
-            st.write("- พิจารณาข้อเสนอ Retention Bonus หรือลดค่าธรรมเนียมรายปี")
         else:
             st.success("✅ ระดับความเสี่ยง: ต่ำ (Low Risk)")
-            st.write("**คำแนะนำเชิงกลยุทธ์:**")
-            st.write("- รักษาความสัมพันธ์ผ่านสิทธิพิเศษตามปกติ")
-            st.write("- แนะนำผลิตภัณฑ์ทางการเงินใหม่ (Cross-sell) ได้ตามความเหมาะสม")
+
+    # --- ส่วนแสดง Feature Importance ---
+    st.divider()
+    st.subheader("📊 วิเคราะห์เจาะลึก: ปัจจัยหลักที่ส่งผลต่อโมเดล")
+    st.markdown("This chart shows the top 10 factors that influenced this specific prediction.")
+    
+    fig_imp = plot_feature_importance(pipeline, features_transformed)
+    if fig_imp:
+        st.pyplot(fig_imp)
 
 with st.expander("ℹ️ ข้อมูลทางเทคนิค (Technical Metadata)"):
-    st.info("""
-    - **Model:** XGBoost Classifier (Tuned)
-    - **Key Metrics Focused:** Recall & F1-Score
-    - **Custom Features:** วิเคราะห์ผ่านอัตราส่วนเงินฝากต่อรายได้ และคะแนนความมั่งคั่งของผลิตภัณฑ์
-    """)
+    st.info("- **Model:** XGBoost Classifier (Tuned)\n- **Deployment:** Live on Streamlit Cloud")
